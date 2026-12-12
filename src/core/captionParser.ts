@@ -1,5 +1,6 @@
 import { sanitizeVND } from './sanitizeVND';
 import { toCategoryCode } from './categoryMap';
+import { parseViCaption, type CaptionOptions, type CaptionReading } from './viCaption';
 
 export interface ParsedCaption {
   consignorCode: string;
@@ -12,37 +13,7 @@ export interface LlmCaptionParser {
   parseCaptionToJson(caption: string): Promise<Partial<ParsedCaption> | null>;
 }
 
-function parseByRegex(caption: string): ParsedCaption {
-  const compact = caption.trim();
-  const parts = compact
-    .split(/\s+-\s+|,\s+/)
-    .map((x) => x.trim())
-    .filter(Boolean);
-
-  if (parts.length < 4) {
-    throw new Error('Regex parser không đủ 4 trường');
-  }
-
-  const [consignorRaw, categoryRaw, intakeRaw, saleRaw] = parts;
-
-  return {
-    consignorCode: consignorRaw.toUpperCase(),
-    categoryCode: toCategoryCode(categoryRaw),
-    intakePriceVnd: sanitizeVND(intakeRaw),
-    salePriceVnd: sanitizeVND(saleRaw),
-  };
-}
-
-function assertCompleteParsed(input: Partial<ParsedCaption> | null): ParsedCaption {
-  if (
-    !input?.consignorCode ||
-    !input.categoryCode ||
-    input.intakePriceVnd === undefined ||
-    input.salePriceVnd === undefined
-  ) {
-    throw new Error('LLM fallback không trả đủ 4 trường');
-  }
-
+function toParsed(input: Partial<ParsedCaption>): ParsedCaption {
   return {
     consignorCode: String(input.consignorCode).toUpperCase(),
     categoryCode: toCategoryCode(String(input.categoryCode)),
@@ -51,21 +22,57 @@ function assertCompleteParsed(input: Partial<ParsedCaption> | null): ParsedCapti
   };
 }
 
-export async function parseInventoryCaption(caption: string, llmParser?: LlmCaptionParser): Promise<ParsedCaption> {
+function fromReading(reading: CaptionReading): Partial<ParsedCaption> {
+  return {
+    consignorCode: reading.consignorCode,
+    categoryCode: reading.categoryCode,
+    intakePriceVnd: reading.intakePriceVnd,
+    salePriceVnd: reading.salePriceVnd,
+  };
+}
+
+function isComplete(input: Partial<ParsedCaption> | null | undefined): input is ParsedCaption {
+  return Boolean(
+    input?.consignorCode &&
+    input.categoryCode &&
+    input.intakePriceVnd !== undefined &&
+    input.salePriceVnd !== undefined,
+  );
+}
+
+/**
+ * Reads an intake caption. The local Vietnamese reader handles free text
+ * ("Chị Mai gửi nhẫn bạc, nhập 350k bán 1tr2"); the LLM is called only when it
+ * cannot find every field, and then the LLM's fields win and local ones fill gaps.
+ */
+export async function parseInventoryCaption(
+  caption: string,
+  llmParser?: LlmCaptionParser,
+  options: CaptionOptions = {},
+): Promise<ParsedCaption> {
   if (!caption || !caption.trim()) {
     throw new Error('Caption không được để trống');
   }
 
-  try {
-    return parseByRegex(caption);
-  } catch (error) {
-    if (!llmParser) {
-      throw new Error('Caption không hiểu, vui lòng nhập theo mẫu: <consignor>, <category>, <giá nhập>, <giá bán>', {
-        cause: error,
-      });
-    }
-
-    const parsed = await llmParser.parseCaptionToJson(caption);
-    return assertCompleteParsed(parsed);
+  const reading = parseViCaption(caption, options);
+  if (reading.complete) {
+    return toParsed(fromReading(reading));
   }
+
+  if (!llmParser) {
+    throw new Error(`Caption không hiểu: ${reading.question}`);
+  }
+
+  const fromLlm = (await llmParser.parseCaptionToJson(caption)) ?? {};
+  const local = fromReading(reading);
+  const merged: Partial<ParsedCaption> = {
+    consignorCode: fromLlm.consignorCode ?? local.consignorCode,
+    categoryCode: fromLlm.categoryCode ?? local.categoryCode,
+    intakePriceVnd: fromLlm.intakePriceVnd ?? local.intakePriceVnd,
+    salePriceVnd: fromLlm.salePriceVnd ?? local.salePriceVnd,
+  };
+  if (!isComplete(merged)) {
+    throw new Error('LLM fallback không trả đủ 4 trường');
+  }
+  return toParsed(merged);
 }

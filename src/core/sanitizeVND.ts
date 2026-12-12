@@ -1,3 +1,5 @@
+import { readMoneyVnd } from './viCaption';
+
 const CURRENCY_NOISE_REGEX = /(vnd|đ|dong)/gi;
 
 function normalizeNumberToken(raw: string): string {
@@ -19,6 +21,12 @@ export function sanitizeVND(input: string | number | null | undefined): number {
   const token = normalizeNumberToken(input);
   if (!token) {
     throw new Error('Giá trị tiền không được để trống');
+  }
+
+  // Spoken forms from the PRD table and staff chat: "1,2 triệu", "1tr2", "350 nghìn".
+  if (/[^0-9.,ktr]/.test(token) || /tr\d/.test(token)) {
+    const spoken = readMoneyVnd(input);
+    if (spoken !== null) return spoken;
   }
 
   const suffixMatch = token.match(/(k|tr)$/);
