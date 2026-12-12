@@ -12,6 +12,13 @@ describe('sanitizeVND matrix', () => {
     expect(sanitizeVND(' 350.000đ ')).toBe(350000);
   });
 
+  it('reads spoken Vietnamese amounts', () => {
+    expect(sanitizeVND('1tr2')).toBe(1200000);
+    expect(sanitizeVND('1,2 triệu')).toBe(1200000);
+    expect(sanitizeVND('350 nghìn')).toBe(350000);
+    expect(sanitizeVND('2 củ')).toBe(2000000);
+  });
+
   it('accepts integer number input', () => {
     expect(sanitizeVND(50000)).toBe(50000);
   });

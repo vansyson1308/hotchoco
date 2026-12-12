@@ -49,6 +49,14 @@ Bot tự tạo sản phẩm trong hệ thống.
 
 Nếu nhập nhiều sản phẩm liên tục, gõ `/receive` trước, gửi lần lượt, rồi `/done` khi xong.
 
+**Caption viết tự nhiên cũng được.** Bot đọc được caption tiếng Việt kiểu nói chuyện, không cần đúng thứ tự, có dấu hay không dấu đều được. Ví dụ:
+```
+Hàng chị Vy gửi: dây chuyền vàng 18k, vốn 2tr3, bán 2tr9
+KS05 | Bông tai | 180k | 260k
+anh Khoa gửi 2 chiếc vòng tay gỗ, nhập 150 nghìn, bán 250 nghìn
+```
+Cần đủ 4 thông tin: **nhà ký gửi, loại hàng, giá nhập, giá bán**. Thiếu thông tin nào, bot hỏi lại đúng thông tin đó. Giá viết kiểu `350k`, `1tr2`, `1,2 triệu`, `2 củ`, `350.000` đều đọc được; "vàng 18k", "bạc 925" không bị hiểu nhầm là giá. Khi chỉ có hai giá mà không ghi "nhập"/"bán", bot coi giá nhỏ hơn là giá nhập. Màn hình xác nhận luôn hiện lại để bạn kiểm tra trước khi bấm ✅.
+
 ### Chấm công
 
 Gửi **1 video ngắn** trực tiếp cho bot (không cần lệnh). Bot tự ghi nhận giờ vào, tính phạt đi muộn nếu có.

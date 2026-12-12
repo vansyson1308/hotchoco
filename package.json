@@ -19,7 +19,9 @@
     "format": "prettier --write \"src/**/*.ts\" \"tests/**/*.ts\" \"services/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"tests/**/*.ts\" \"services/**/*.ts\"",
     "typecheck": "tsc --noEmit",
-    "prepare": "husky"
+    "prepare": "husky",
+    "bench:captions": "CAPTION_BENCH=1 vitest run tests/captionBench.test.ts",
+    "sync:captions": "node tools/sync_n8n_caption_parser.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
