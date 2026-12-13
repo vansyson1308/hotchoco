@@ -14,6 +14,27 @@
 - **Find/Create Consignor**, **Insert inventory** và **Send Confirm Keyboard** đọc dữ liệu từ node Parse (`$('Parse + Sanitize + SKU').item.json`). Trước đây chúng đọc `$json.parsed`, `$json.sku`, `$json.staff_context` từ kết quả câu SQL liền trước, nơi các trường này không tồn tại.
 - Nhà ký gửi mới được lưu với tên hiển thị thật ("Bảo Ngọc") thay vì lặp lại mã ("BAO_NGOC").
 - Màn hình xác nhận hiện thêm tên món và các cảnh báo (giá bán thấp hơn giá nhập, đoán danh mục do gõ sai...).
+- Thêm node **Load Consignors** giữa **Gate Valid** và node Parse: lấy danh sách nhà ký gửi đang hoạt động của shop (`code`, `display_name`) và đưa vào bộ đọc, để caption ghi "chị Mai" được ghi vào đúng nhà ký gửi đã có thay vì tạo thêm một người trùng.
+
+## Khớp nhà ký gửi với danh sách của shop
+
+Nhân viên hiếm khi gõ đúng họ tên đầy đủ như lúc tạo nhà ký gửi. Bộ đọc so tên trong caption với danh sách của shop theo ba mức:
+
+1. **Trùng tên** sau khi bỏ dấu và chữ hoa ("nguyen thi mai" = "Nguyễn Thị Mai").
+2. **Tên gọi**: một hoặc hai chữ cuối khớp với phần cuối của một tên dài hơn ("chị Mai" → Nguyễn Thị Mai).
+3. **Gõ sai một chữ**: cùng số chữ, chỉ khác đúng một chữ, chữ đó dài từ 4 ký tự và sai đúng một ký tự ("Heang Bao Hang" → Hoàng Bảo Hằng).
+
+Chỉ một người khớp thì bộ đọc dùng người đó và báo lại trong cảnh báo (`Mình hiểu "Mai" là Nguyễn Thị Mai (KS01).`). Nhiều người khớp thì bộ đọc không đoán mà hỏi lại kèm danh sách (`"Lan" khớp với 2 nhà ký gửi: ... Bạn ghi rõ họ tên hoặc mã nhé.`), kể cả khi shop có nhà ký gửi mặc định. Người mới chỉ trùng tên gọi với người đã có ("Phạm Thị Mai" khi shop đã có "Nguyễn Thị Mai") vẫn là người mới.
+
+`tests/consignorBench.test.ts` dựng 3 shop có 15 nhà ký gửi và 200 caption mỗi shop (tests/fixtures/captions/roster.ts): họ tên đầy đủ, không dấu, "chị/anh + tên", chỉ tên, gõ sai, mã, người mới, người mới trùng tên gọi.
+
+| Shop | Trước: đúng / tạo trùng / gộp nhầm | Sau: đúng / tạo trùng / gộp nhầm |
+|---|---|---|
+| seed 1 | 64.5% / 35.5% / 0% | 96% / 3.5% / 0% |
+| seed 2 | 69% / 31% / 0% | 97% / 3% / 0% |
+| seed 3 | 65% / 35% / 0% | 97% / 3% / 0% |
+
+Số hỏi lại không cần thiết là 0–0.5%. Phần trùng còn lại là lỗi gõ trong chữ ngắn (dưới 4 ký tự, như "Lê"/"Lý"), cố ý để như vậy vì khớp chúng sẽ gộp nhầm hai người khác nhau.
 
 ## Đo lường
 
@@ -32,4 +53,5 @@ Thêm 25 caption viết tay theo kiểu khác bộ sinh (tests/fixtures/captions
 - Bộ caption sinh ngẫu nhiên được viết cùng lúc với bộ đọc, nên con số trên là lưới chống thoái lui, không phải độ chính xác trên caption thật của shop. Nên bổ sung caption thật (đã ẩn tên) vào `handwritten.ts` khi có.
 - Khi có hai giá mà không có chữ "nhập"/"bán", bộ đọc coi giá nhỏ hơn là giá nhập và giảm độ tin cậy.
 - Tên nhà ký gửi không có chữ "chị/anh/shop..." đi trước là đoán; nếu shop truyền danh sách nhà ký gửi (`consignors`) thì bộ đọc khớp theo tên và mã đã biết.
-- Node n8n hiện chưa truyền danh sách nhà ký gửi của shop vào bộ đọc.
+- Gõ sai trong chữ ngắn (họ hoặc tên dưới 4 ký tự) không được sửa, nên vẫn có thể tạo nhà ký gửi trùng; nhân viên gộp tay khi thấy.
+- Đọc "hàng của X" là tên X (trước đây đọc nhầm thành "Hàng X").

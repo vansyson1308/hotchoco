@@ -34,6 +34,8 @@ export interface CaptionReading {
   consignorCode?: string;
   consignorName?: string;
   consignorKnown: boolean;
+  /** Consignors on the shop's list that the caption's name fits equally well; the reader asks which one. */
+  consignorCandidates?: KnownConsignor[];
   categoryCode?: string;
   itemName?: string;
   intakePriceVnd?: number;
@@ -584,6 +586,30 @@ function findConsignor(
     }
   }
 
+  // 1c. "Hàng của Bảo Ngọc: ...": the words right after "(hàng) của".
+  for (const seg of segments) {
+    const c = seg.words.findIndex((w, i) => w.fold === 'cua' && (i === 0 || seg.words[i - 1].fold === 'hang'));
+    if (c < 0) continue;
+    const name: typeof seg.words = [];
+    for (let j = c + 1; j < seg.words.length && name.length < 3; j++) {
+      const w = seg.words[j];
+      if (w.start > (name.length ? name[name.length - 1].end : seg.words[c].end) + 2) break;
+      if (NAME_STOP.has(w.fold) || (!isCapitalised(w.text) && FILLER.has(w.fold))) break;
+      name.push(w);
+    }
+    if (name.length) {
+      const display = titleWords(name.map((w) => w.text).join(' '));
+      return {
+        start: name[0].start,
+        end: name[name.length - 1].end,
+        code: consignorCodeFromName(display),
+        name: display,
+        known: false,
+        guessed: false,
+      };
+    }
+  }
+
   // 2. A segment with no category whose words are not filler: "Minh Thu".
   const wordAround = (pos: number, dir: -1 | 1) => {
     const m = dir < 0 ? /([\p{L}]+)[^\p{L}]*$/u.exec(t.slice(0, pos)) : /^[^\p{L}]*([\p{L}]+)/u.exec(t.slice(pos));
@@ -624,6 +650,64 @@ function findConsignor(
 }
 
 // --- Main ------------------------------------------------------------------
+
+// A name the reader found that is not written exactly as on the shop's list may
+// still be someone the shop has: "chị Mai" for Nguyễn Thị Mai, "Nguyn Thi Hong"
+// for Nguyễn Thị Hồng. Booking it as a new consignor splits that person's stock
+// and payouts in two, so the name is checked against the list first.
+//   - the same words, ignoring tone marks and case;
+//   - the last one or two words of a longer name (the given name, or middle and
+//     given name), since staff call people by their given name;
+//   - a full name of two or more words with one letter wrong, dropped or doubled
+//     in one word of four letters or more (short words like Lê/Lý, Thu/Thi are
+//     different names, not typos).
+// A name that fits several consignors equally is not guessed: the reader asks.
+interface RosterMatch {
+  hit?: KnownConsignor;
+  how?: 'same' | 'given name' | 'typo';
+  candidates?: KnownConsignor[];
+}
+
+function nameWords(name: string): string[] {
+  return foldVi(name)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+}
+
+function matchRoster(name: string, known: KnownConsignor[]): RosterMatch {
+  const words = nameWords(name);
+  if (words.length === 0 || words.join('').length < 2) return {};
+  const tiers: Array<{ how: RosterMatch['how']; list: KnownConsignor[] }> = [
+    { how: 'same', list: [] },
+    { how: 'given name', list: [] },
+    { how: 'typo', list: [] },
+  ];
+  for (const k of known) {
+    if (!k.name) continue;
+    const kw = nameWords(k.name);
+    if (kw.join(' ') === words.join(' ')) {
+      tiers[0].list.push(k);
+      continue;
+    }
+    if (words.length <= 2 && words.length < kw.length && kw.slice(-words.length).join(' ') === words.join(' ')) {
+      tiers[1].list.push(k);
+      continue;
+    }
+    if (words.length >= 2 && kw.length === words.length) {
+      const diff = words.map((w, i) => (w === kw[i] ? 0 : 1)).reduce((a: number, b: number) => a + b, 0);
+      const i = words.findIndex((w, j) => w !== kw[j]);
+      if (diff === 1 && words[i].length >= 4 && kw[i].length >= 4 && editDistanceAtMostOne(words[i], kw[i]))
+        tiers[2].list.push(k);
+    }
+  }
+  for (const tier of tiers) {
+    if (tier.list.length === 1) return { hit: tier.list[0], how: tier.how };
+    if (tier.list.length > 1) return { candidates: tier.list };
+  }
+  return {};
+}
 
 const FIELD_LABEL: Record<CaptionField, string> = {
   consignor: 'nhà ký gửi',
@@ -756,7 +840,21 @@ export function parseViCaption(caption: string, options: CaptionOptions = {}): C
   const known = options.consignors ?? [];
   const found = findConsignor(original, t, masked, category, known);
   // A bare word is only a name guess when the caption also reads as an item ("ảnh đẹp quá" is chat, not stock).
-  const consignor = found?.guessed && !category && money.length === 0 ? undefined : found;
+  let consignor = found?.guessed && !category && money.length === 0 ? undefined : found;
+  let candidates: KnownConsignor[] | undefined;
+  let askedName: string | undefined;
+  if (consignor && !consignor.known && known.length && consignor.name) {
+    const m = matchRoster(consignor.name, known);
+    if (m.hit) {
+      if (m.how !== 'same') warnings.push(`Mình hiểu "${consignor.name}" là ${m.hit.name} (${m.hit.code}).`);
+      confidence -= m.how === 'typo' ? 0.1 : m.how === 'given name' ? 0.05 : 0;
+      consignor = { ...consignor, code: m.hit.code, name: m.hit.name, known: true, guessed: false };
+    } else if (m.candidates) {
+      candidates = m.candidates;
+      askedName = consignor.name;
+      consignor = undefined;
+    }
+  }
   if (consignor?.guessed) confidence -= 0.1;
 
   let itemName: string | undefined;
@@ -791,9 +889,10 @@ export function parseViCaption(caption: string, options: CaptionOptions = {}): C
 
   const d = options.defaults ?? {};
   const reading: CaptionReading = {
-    consignorCode: consignor?.code ?? d.consignorCode,
-    consignorName: consignor?.name ?? (consignor ? undefined : d.consignorName),
+    consignorCode: consignor?.code ?? (candidates ? undefined : d.consignorCode),
+    consignorName: consignor?.name ?? (consignor || candidates ? undefined : d.consignorName),
     consignorKnown: Boolean(consignor?.known),
+    consignorCandidates: candidates,
     categoryCode: category?.code ?? d.categoryCode,
     itemName,
     intakePriceVnd: intake?.value ?? d.intakePriceVnd,
@@ -832,6 +931,18 @@ export function parseViCaption(caption: string, options: CaptionOptions = {}): C
       reading.missing.length === 4
         ? 'Mình chưa đọc được caption. Bạn gửi lại theo mẫu: <nhà ký gửi>, <danh mục>, <giá nhập>, <giá bán> (VD: Chị Mai, nhẫn, 350k, 1tr2).'
         : `Caption còn thiếu ${what}. Bạn gửi lại kèm ${what} nhé (VD: Chị Mai, nhẫn, nhập 350k, bán 1tr2).`;
+    if (candidates) {
+      const list = candidates
+        .slice(0, 4)
+        .map((k) => `${k.name} (${k.code})`)
+        .join(', ');
+      const more = candidates.length > 4 ? ` và ${candidates.length - 4} người khác` : '';
+      const ask = `"${askedName}" khớp với ${candidates.length} nhà ký gửi: ${list}${more}. Bạn ghi rõ họ tên hoặc mã nhé.`;
+      const rest = reading.missing.filter((f) => f !== 'consignor');
+      reading.question = rest.length
+        ? `${ask} Caption cũng còn thiếu ${rest.map((f) => FIELD_LABEL[f]).join(', ')}.`
+        : ask;
+    }
   }
   return reading;
 }
