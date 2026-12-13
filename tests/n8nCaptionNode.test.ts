@@ -17,7 +17,10 @@ const parseNode = workflow.nodes.find((n) => n.name === PARSE_NODE)!;
 const code = String(parseNode.parameters.jsCode);
 
 type NodeOutput = Array<{ json: Record<string, unknown> & { parsed?: Record<string, unknown> } }>;
-const runNode = (json: Record<string, unknown>): NodeOutput => new Function('$json', code)(json) as NodeOutput;
+const runNode = (
+  json: Record<string, unknown>,
+  $?: (node: string) => { item: { json: Record<string, unknown> } },
+): NodeOutput => new Function('$json', '$', code)(json, $) as NodeOutput;
 
 describe('n8n inventory intake caption node', () => {
   it('matches the reader in src/core (run tools/sync_n8n_caption_parser.mjs)', () => {
@@ -43,6 +46,47 @@ describe('n8n inventory intake caption node', () => {
     const [out] = runNode({ caption: 'Nhẫn, Trang, 350k' });
     expect(out.json.ok).toBe(false);
     expect(String(out.json.fail_message)).toContain('giá nhập');
+  });
+
+  it('reads the caption with the shop list loaded by the node before it', () => {
+    const message = { caption: 'chị Mai, nhẫn bạc, 350k, 1tr2', staff_context: { shop_id: 's1' }, telegram_chat_id: 7 };
+    const $ = (node: string) => {
+      expect(node).toBe('Validate Photo + Caption');
+      return { item: { json: message } };
+    };
+    const [out] = runNode(
+      {
+        consignors: [
+          { code: 'KS01', name: 'Nguyễn Thị Mai' },
+          { code: 'KS02', name: 'Trần Lan' },
+        ],
+      },
+      $,
+    );
+    expect(out.json).toMatchObject({ ok: true, staff_context: { shop_id: 's1' }, telegram_chat_id: 7 });
+    expect(out.json.parsed).toMatchObject({
+      consignorCode: 'KS01',
+      consignorName: 'Nguyễn Thị Mai',
+      consignorKnown: true,
+    });
+    const [asked] = runNode(
+      {
+        consignors: [
+          { code: 'KS01', name: 'Nguyễn Thị Mai' },
+          { code: 'KS03', name: 'Lê Mai' },
+        ],
+      },
+      $,
+    );
+    expect(asked.json.ok).toBe(false);
+    expect(String(asked.json.fail_message)).toContain('khớp với 2 nhà ký gửi');
+  });
+
+  it('loads the shop list between validation and parsing', () => {
+    expect(workflow.connections['Gate Valid'].main[0].map((c) => c.node)).toEqual(['Load Consignors']);
+    expect(workflow.connections['Load Consignors'].main[0].map((c) => c.node)).toEqual([PARSE_NODE]);
+    const load = workflow.nodes.find((n) => n.name === 'Load Consignors')!;
+    expect(String(load.parameters.query)).toMatch(/json_agg[\s\S]*shop_id = \$1::uuid and status = 'ACTIVE'/);
   });
 
   it('stops failed parses before the database nodes', () => {

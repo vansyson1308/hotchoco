@@ -15,9 +15,16 @@ export const PARSE_NODE = 'Parse + Sanitize + SKU';
 const MARK = '// --- generated from src/core/viCaption.ts by tools/sync_n8n_caption_parser.mjs; do not edit here ---';
 
 const GLUE = `
-const reading = parseViCaption(String($json.caption ?? ''));
+// "Load Consignors" runs just before this node and returns the shop's consignor
+// list; the message itself comes from the validation node.
+const fromRoster = Array.isArray($json.consignors) && typeof $ === 'function';
+const input = fromRoster ? $('Validate Photo + Caption').item.json : $json;
+const consignors = fromRoster
+  ? $json.consignors.filter((c) => c && c.code).map((c) => ({ code: String(c.code), name: c.name ? String(c.name) : undefined }))
+  : [];
+const reading = parseViCaption(String(input.caption ?? ''), { consignors });
 if (!reading.complete) {
-  return [{ json: { ...$json, ok: false, fail_message: reading.question, caption_missing: reading.missing } }];
+  return [{ json: { ...input, ok: false, fail_message: reading.question, caption_missing: reading.missing } }];
 }
 const prefixMap = { RING: 'RI', NECKLACE: 'NE', BRACELET: 'BR', EARRING: 'EA', BROOCH: 'BO', OTHER: 'OT' };
 const now = new Date();
@@ -26,10 +33,11 @@ const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 let tok = '';
 for (let i = 0; i < 4; i++) tok += alphabet[Math.floor(Math.random() * alphabet.length)];
 const sku = \`\${prefixMap[reading.categoryCode] || 'OT'}-\${yymm}-\${tok}\`;
-return [{ json: { ...$json, ok: true, sku,
+return [{ json: { ...input, ok: true, sku,
   parsed: {
     consignorCode: reading.consignorCode,
     consignorName: reading.consignorName || reading.consignorCode,
+    consignorKnown: reading.consignorKnown,
     categoryCode: reading.categoryCode,
     itemName: reading.itemName || null,
     intakePriceVnd: reading.intakePriceVnd,

@@ -99,6 +99,61 @@ describe('parseViCaption behaviour', () => {
     expect(r.warnings.join(' ')).toMatch(/chưa có trong danh sách/);
   });
 
+  describe('matching the shop list', () => {
+    const roster = [
+      { code: 'KS01', name: 'Nguyễn Thị Mai' },
+      { code: 'KS02', name: 'Trần Thị Lan' },
+      { code: 'KS03', name: 'Lê Ngọc Lan' },
+      { code: 'KS04', name: 'Hoàng Bảo Hằng' },
+      { code: 'KS05', name: 'Lê Thị Hoa' },
+    ];
+
+    it('resolves a given name to the one consignor who has it', () => {
+      const r = parseViCaption('chị Mai gửi nhẫn bạc, nhập 350k bán 1tr2', { consignors: roster });
+      expect(r).toMatchObject({
+        consignorCode: 'KS01',
+        consignorName: 'Nguyễn Thị Mai',
+        consignorKnown: true,
+        complete: true,
+      });
+      expect(r.warnings.join(' ')).toMatch(/hiểu "Mai" là Nguyễn Thị Mai \(KS01\)/);
+    });
+
+    it('resolves a full name with one letter wrong in a long word', () => {
+      const r = parseViCaption('Heang Bao Hang, kiềng, 200k, 450k', { consignors: roster });
+      expect(r.consignorCode).toBe('KS04');
+    });
+
+    it('asks which one when a given name fits several consignors', () => {
+      const r = parseViCaption('c Lan, vòng tay, 120k, 200k', {
+        consignors: roster,
+        defaults: { consignorCode: 'KS09' },
+      });
+      expect(r.complete).toBe(false);
+      expect(r.consignorCode).toBeUndefined();
+      expect(r.consignorCandidates?.map((k) => k.code)).toEqual(['KS02', 'KS03']);
+      expect(r.question).toBe(
+        '"Lan" khớp với 2 nhà ký gửi: Trần Thị Lan (KS02), Lê Ngọc Lan (KS03). Bạn ghi rõ họ tên hoặc mã nhé.',
+      );
+    });
+
+    it('keeps someone new who only shares a given name, or whose short family name differs', () => {
+      expect(parseViCaption('Phạm Thị Mai, nhẫn, 120k, 200k', { consignors: roster }).consignorKnown).toBe(false);
+      expect(parseViCaption('Lý Thị Hoa, nhẫn, 120k, 200k', { consignors: roster }).consignorKnown).toBe(false);
+      expect(parseViCaption('chị Xuân, nhẫn, 120k, 200k', { consignors: roster }).consignorKnown).toBe(false);
+    });
+
+    it('reads the name after "hàng của"', () => {
+      expect(parseViCaption('Hàng của Mai: hoa tai vốn 200k bán 250k', { consignors: roster }).consignorCode).toBe(
+        'KS01',
+      );
+      expect(parseViCaption('Hàng của Bảo Ngọc: nhẫn vốn 200k bán 250k')).toMatchObject({
+        consignorCode: 'BAO_NGOC',
+        consignorName: 'Bảo Ngọc',
+      });
+    });
+  });
+
   it('fills gaps from defaults', () => {
     const r = parseViCaption('nhẫn 120k 200k', { defaults: { consignorCode: 'KS01' } });
     expect(r.consignorCode).toBe('KS01');
